@@ -1,0 +1,755 @@
+---
+title: "Physical Activity and Diabetes in BRFSS 2015"
+author: "Rohan Ilapuram"
+date: "2026-12-07"
+output:
+  html_document:
+    toc: true
+    toc_depth: 2
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+## Data preparation and exploratory analysis
+```{r}
+# Install dependencies first with source("scripts/install_dependencies.R").
+
+library(tidyverse)   # ggplot2, dplyr, etc.
+library(nnet)        # retained original dependency
+library(car)         # VIF
+library(caret)       # confusion matrix / model metrics
+library(janitor)     # frequency tables
+library(gridExtra)   # arranging multiple plots
+library(corrplot)    # correlation heatmap
+library(pscl)        # pseudo R-squared
+library(pROC)        # ROC curves
+library(PRROC)
+library(ggplot2)
+
+
+data_path <- file.path("data", "diabetes_health_indicators_dataset.csv")
+if (!file.exists(data_path)) stop("Dataset not found. See data/README.md.")
+df <- read.csv(data_path, fileEncoding = "UTF-8-BOM")
+
+df <- df[!is.na(df$Diabetes_012) & df$Diabetes_012 != 1, ]
+
+df$Diabetes_012 <- factor(
+  df$Diabetes_012,
+  levels = c(0, 2),
+  labels = c("NoDiabetes", "Diabetes")
+)
+
+dim(df)
+names(df)
+glimpse(df)
+summary(df)
+
+sum(is.na(df))
+
+table(df$Diabetes_012)
+prop.table(table(df$Diabetes_012))
+```
+
+
+```{r}
+# Select continuous and ordinal variables
+cont_vars <- c("BMI","Age","GenHlth","PhysHlth",
+               "MentHlth","Education","Income")
+
+```
+
+```{r}
+binary_vars <- c("HighBP","HighChol","CholCheck","Smoker",
+                 "Stroke","HeartDiseaseorAttack","PhysActivity",
+                 "Fruits","Veggies","HvyAlcoholConsump",
+                 "AnyHealthcare","NoDocbcCost","DiffWalk","Sex")
+
+# Frequency tables for each binary predictor
+freq_tables <- lapply(binary_vars, function(v) {
+  janitor::tabyl(df[[v]]) %>%
+    janitor::adorn_pct_formatting(digits = 1)
+})
+
+names(freq_tables) <- binary_vars
+freq_tables
+```
+
+```{r}
+df %>%
+  count(Diabetes_012, name = "Count") %>%
+  mutate(Percent = round(100 * Count / sum(Count), 2)) %>%
+  janitor::adorn_totals("row")
+```
+```{r}
+library(ggplot2)
+
+plot_dir <- file.path("figures", "generated")
+
+dir.create(plot_dir, recursive = TRUE, showWarnings = FALSE)
+```
+
+
+
+```{r}
+p1 <- ggplot(df, aes(x = BMI)) +
+  geom_histogram(binwidth = 2, boundary = 0,
+                 fill = "#2A7886", color = "white") +
+  labs(
+    title = "BMI among survey respondents",
+    x = "Body mass index (kg/m²)",
+    y = "Number of respondents"
+  ) +
+  theme_minimal()
+
+ggsave(
+  filename = "BMI_distribution.png",
+  plot = p1,
+  path = plot_dir,
+  width = 8,
+  height = 5,
+  dpi = 300,
+  bg = "white"
+)
+
+p2 <- ggplot(df, aes(x = PhysHlth)) +
+  geom_bar(fill = "#5267A8", width = 0.8) +
+  scale_x_continuous(breaks = seq(0, 30, by = 5)) +
+  labs(
+    title = "Days of poor physical health",
+    x = "Days in the past 30 days",
+    y = "Number of respondents"
+  ) +
+  theme_minimal()
+
+ggsave(
+  filename = "Physical_health_distribution.png",
+  plot = p2,
+  path = plot_dir,
+  width = 8,
+  height = 5,
+  dpi = 300,
+  bg = "white"
+)
+
+p3 <- ggplot(df, aes(x = MentHlth)) +
+  geom_bar(fill = "#8E5C8A", width = 0.8) +
+  scale_x_continuous(breaks = seq(0, 30, by = 5)) +
+  labs(
+    title = "Days of poor mental health",
+    x = "Days in the past 30 days",
+    y = "Number of respondents"
+  ) +
+  theme_minimal()
+
+ggsave(
+  filename = "Mental_health_distribution.png",
+  plot = p3,
+  path = plot_dir,
+  width = 8,
+  height = 5,
+  dpi = 300,
+  bg = "white"
+)
+```
+
+
+```{r}
+p4 <- ggplot(df, aes(x = factor(Education))) +
+  geom_bar(fill = "#2A7886", width = 0.7) +
+  coord_flip() +
+  labs(
+    title = "Education levels among respondents",
+    x = "Education category",
+    y = "Number of respondents"
+  ) +
+  theme_minimal()
+
+ggsave(
+  filename = "Education_distribution.png",
+  plot = p4,
+  path = plot_dir,
+  width = 8,
+  height = 5,
+  dpi = 300,
+  bg = "white"
+)
+
+p5 <- ggplot(df, aes(x = factor(Income))) +
+  geom_bar(fill = "#5267A8", width = 0.7) +
+  coord_flip() +
+  labs(
+    title = "Household income among respondents",
+    x = "Income category",
+    y = "Number of respondents"
+  ) +
+  theme_minimal()
+
+ggsave(
+  filename = "Income_distribution.png",
+  plot = p5,
+  path = plot_dir,
+  width = 8,
+  height = 5,
+  dpi = 300,
+  bg = "white"
+)
+
+p6 <- ggplot(df, aes(x = factor(GenHlth, levels = 1:5))) +
+  geom_bar(fill = "#8E5C8A", width = 0.7) +
+  scale_x_discrete(labels = c("Excellent", "Very good",
+                              "Good", "Fair", "Poor")) +
+  labs(
+    title = "How respondents rated their general health",
+    x = "General health rating",
+    y = "Number of respondents"
+  ) +
+  theme_minimal()
+
+ggsave(
+  filename = "General_health_distribution.png",
+  plot = p6,
+  path = plot_dir,
+  width = 8,
+  height = 5,
+  dpi = 300,
+  bg = "white"
+)
+```
+
+
+
+
+
+```{r}
+# Smoking status
+p7 <- ggplot(df, aes(x = factor(Smoker, levels = c(0, 1),
+                          labels = c("No", "Yes")))) +
+  geom_bar(fill = "#5267A8", width = 0.65) +
+  labs(
+    title = "Smoking history among respondents",
+    x = "Smoked at least 100 cigarettes in their lifetime",
+    y = "Number of respondents"
+  ) +
+  theme_minimal()
+
+ggsave("Smoking_distribution.png", plot = p7,
+       path = plot_dir, width = 8, height = 5,
+       dpi = 300, bg = "white")
+
+p8 <- ggplot(df, aes(x = factor(PhysActivity, levels = c(0, 1),
+                          labels = c("Inactive", "Active")))) +
+  geom_bar(fill = "#2A7886", width = 0.65) +
+  labs(
+    title = "Physical activity among respondents",
+    x = "Physical activity status",
+    y = "Number of respondents"
+  ) +
+  theme_minimal()
+
+ggsave("Physical_activity_distribution.png", plot = p8,
+       path = plot_dir, width = 8, height = 5,
+       dpi = 300, bg = "white")
+
+p9 <- ggplot(df, aes(x = factor(HighBP, levels = c(0, 1),
+                          labels = c("No", "Yes")))) +
+  geom_bar(fill = "#8E5C8A", width = 0.65) +
+  labs(
+    title = "Self-reported high blood pressure",
+    x = "High blood pressure",
+    y = "Number of respondents"
+  ) +
+  theme_minimal()
+
+ggsave("HighBP_distribution.png", plot = p9,
+       path = plot_dir, width = 8, height = 5,
+       dpi = 300, bg = "white")
+
+prevalence_by_activity <- df %>%
+  mutate(DiabetesStatus = as.character(Diabetes_012)) %>%
+  filter(
+    DiabetesStatus %in% c("0", "2", "NoDiabetes", "Diabetes"),
+    PhysActivity %in% c(0, 1)
+  ) %>%
+  group_by(PhysActivity) %>%
+  summarise(
+    Respondents = n(),
+    DiabetesCases = sum(DiabetesStatus %in% c("2", "Diabetes")),
+    Prevalence = DiabetesCases / Respondents,
+    .groups = "drop"
+  ) %>%
+  mutate(Activity = factor(PhysActivity, levels = c(0, 1),
+                           labels = c("Inactive", "Active")))
+
+print(p7)
+print(p8)
+print(p9)
+
+prevalence_by_activity
+```
+
+
+```{r}
+# Prepare the two diabetes groups for plotting
+eda_df <- df %>%
+  mutate(
+    DiabetesStatus = case_when(
+      as.character(Diabetes_012) %in% c("0", "NoDiabetes") ~ "No diabetes",
+      as.character(Diabetes_012) %in% c("2", "Diabetes") ~ "Diabetes"
+    ),
+    DiabetesStatus = factor(
+      DiabetesStatus,
+      levels = c("No diabetes", "Diabetes")
+    )
+  ) %>%
+  filter(!is.na(DiabetesStatus))
+
+# Diabetes prevalence by age and physical activity
+prevalence_by_age <- eda_df %>%
+  filter(!is.na(Age), PhysActivity %in% c(0, 1)) %>%
+  mutate(
+    AgeGroup = factor(Age, levels = 1:13),
+    Activity = factor(
+      PhysActivity,
+      levels = c(0, 1),
+      labels = c("Inactive", "Active")
+    )
+  ) %>%
+  group_by(AgeGroup, Activity) %>%
+  summarise(
+    Prevalence = mean(DiabetesStatus == "Diabetes"),
+    .groups = "drop"
+  )
+
+p10 <- ggplot(prevalence_by_age,
+       aes(x = AgeGroup, y = Prevalence, color = Activity, group = Activity)) +
+  geom_line(linewidth = 0.9) +
+  geom_point(size = 2.3) +
+  scale_color_manual(values = c("Inactive" = "#8E5C8A", "Active" = "#2A7886")) +
+  scale_y_continuous(labels = scales::label_percent()) +
+  labs(
+    title = "Diabetes prevalence by age and physical activity",
+    subtitle = "Unweighted sample estimates · Prediabetes excluded",
+    x = "BRFSS age category (1 = youngest, 13 = oldest)",
+    y = "Respondents with diabetes (%)",
+    color = "Physical activity"
+  ) +
+  theme_minimal() +
+  theme(legend.position = "bottom")
+
+ggsave("Diabetes_prevalence_by_age_activity.png", plot = p10,
+       path = plot_dir, width = 8, height = 5,
+       dpi = 300, bg = "white")
+
+p11 <- ggplot(
+  eda_df %>% filter(!is.na(BMI)),
+  aes(x = DiabetesStatus, y = BMI, fill = DiabetesStatus)
+) +
+  geom_boxplot(width = 0.55, outlier.alpha = 0.15) +
+  scale_fill_manual(values = c("No diabetes" = "#5267A8", "Diabetes" = "#2A7886")) +
+  labs(
+    title = "BMI by diabetes status",
+    x = "Diabetes status",
+    y = "Body mass index (kg/m²)"
+  ) +
+  theme_minimal() +
+  theme(legend.position = "none")
+
+ggsave("BMI_by_diabetes_status.png", plot = p11,
+       path = plot_dir, width = 8, height = 5,
+       dpi = 300, bg = "white")
+
+print(p10)
+print(p11)
+```
+
+
+
+```{r}
+numeric_vars <- df %>%
+  select(BMI, Age, PhysActivity, HighBP, HighChol,
+         GenHlth, PhysHlth, MentHlth)
+
+corr_matrix <- cor(
+  numeric_vars,
+  method = "spearman",
+  use = "complete.obs"
+)
+
+png(
+  filename = file.path(plot_dir, "Correlation_matrix.png"),
+  width = 8,
+  height = 8,
+  units = "in",
+  res = 300,
+  bg = "white"
+)
+
+corrplot::corrplot(
+  corr_matrix,
+  method = "color",
+  type = "upper",
+  diag = FALSE,
+  col = colorRampPalette(c("#B75C4A", "white", "#2A7886"))(100),
+  addCoef.col = "black",
+  number.digits = 2,
+  tl.col = "black",
+  tl.srt = 35
+)
+
+dev.off()
+
+corrplot::corrplot(
+  corr_matrix,
+  method = "color",
+  type = "upper",
+  diag = FALSE,
+  col = colorRampPalette(c("#B75C4A", "white", "#2A7886"))(100),
+  addCoef.col = "black",
+  number.digits = 2,
+  tl.col = "black",
+  tl.srt = 35
+)
+```
+
+```{r}
+model_df <- df %>%
+  mutate(
+    Diabetes_012 = case_when(
+      as.character(Diabetes_012) %in% c("0", "NoDiabetes") ~ "NoDiabetes",
+      as.character(Diabetes_012) %in% c("2", "Diabetes") ~ "Diabetes"
+    ),
+    Diabetes_012 = factor(Diabetes_012, levels = c("NoDiabetes", "Diabetes"))
+  ) %>%
+  filter(!is.na(Diabetes_012))
+
+set.seed(123)
+
+train_index <- caret::createDataPartition(
+  model_df$Diabetes_012,
+  p = 0.70,
+  list = FALSE
+)
+
+train <- model_df[train_index, ]
+test <- model_df[-train_index, ]
+
+dim(train)
+dim(test)
+
+round(100 * rbind(
+  Train = prop.table(table(train$Diabetes_012)),
+  Test  = prop.table(table(test$Diabetes_012))
+), 2)
+```
+
+
+```{r}
+set.seed(123)
+
+train_bal <- caret::upSample(
+  x = train %>% select(-Diabetes_012),
+  y = train$Diabetes_012,
+  yname = "Class"
+)
+
+table(train$Diabetes_012)  # Original class counts
+table(train_bal$Class)    # Counts after upsampling
+```
+
+
+```{r}
+# Fit binary logistic regression on upsampled data
+model_bin <- glm(
+  Class ~ BMI + Age + PhysActivity + Smoker +
+    HighBP + HighChol + GenHlth + PhysHlth + MentHlth +
+    DiffWalk + Income + Education,
+  data = train_bal,
+  family = binomial(link = "logit")
+)
+
+summary(model_bin)
+```
+
+
+```{r}
+coef_bin <- coef(model_bin)
+OR_bin <- exp(coef_bin)
+
+OR_bin
+OR_bin["PhysActivity"]
+```
+Refit the same model on the original training observations for the adjusted odds ratio and its 95% confidence interval.
+
+```{r}
+model_assoc <- update(model_bin, Diabetes_012 ~ ., data = train)
+
+activity_results <- c(
+  OR = unname(coef(model_assoc)["PhysActivity"]),
+  Lower95 = confint.default(model_assoc, parm = "PhysActivity")[1, 1],
+  Upper95 = confint.default(model_assoc, parm = "PhysActivity")[1, 2]
+)
+
+exp(activity_results)
+```
+
+
+
+```{r}
+pred_probs <- predict(model_bin, newdata = test, type = "response")
+
+cutoff <- 0.50
+
+pred_class <- factor(
+  ifelse(pred_probs >= cutoff, "Diabetes", "NoDiabetes"),
+  levels = levels(test$Diabetes_012)
+)
+```
+
+
+```{r}
+conf_matrix <- caret::confusionMatrix(
+  data = pred_class,
+  reference = test$Diabetes_012,
+  positive = "Diabetes"
+)
+
+conf_matrix
+conf_matrix$byClass[c("Recall", "Precision", "F1", "Balanced Accuracy")]
+```
+
+```{r}
+
+pseudo_R2 <- 1 - model_assoc$deviance / model_assoc$null.deviance
+pseudo_R2
+```
+
+```{r}
+vif_values <- car::vif(model_assoc)
+round(vif_values, 2)
+```
+
+
+
+
+```{r}
+summary(model_assoc)
+exp(coef(model_assoc))
+```
+
+
+
+
+```{r}
+roc_obj <- pROC::roc(
+  response = test$Diabetes_012,
+  predictor = pred_probs,
+  levels = c("NoDiabetes", "Diabetes"),
+  direction = "<",
+  quiet = TRUE
+)
+
+
+auc_value <- as.numeric(pROC::auc(roc_obj))
+round(auc_value, 3)
+
+roc_data <- data.frame(
+  false_positive_rate = 1 - roc_obj$specificities,
+  true_positive_rate = roc_obj$sensitivities
+)
+
+cutoff_point <- data.frame(
+  false_positive_rate = 1 - unname(conf_matrix$byClass["Specificity"]),
+  true_positive_rate = unname(conf_matrix$byClass["Sensitivity"])
+)
+
+p13 <- ggplot(roc_data, aes(x = false_positive_rate, y = true_positive_rate)) +
+  geom_abline(
+    slope = 1, intercept = 0,
+    linetype = "dashed", color = "gray65"
+  ) +
+  geom_path(color = "#2A7886", linewidth = 1.1) +
+  geom_point(data = cutoff_point, color = "#B75C4A", size = 3) +
+  scale_x_continuous(breaks = seq(0, 1, 0.25), labels = scales::label_percent()) +
+  scale_y_continuous(breaks = seq(0, 1, 0.25), labels = scales::label_percent()) +
+  coord_equal() +
+  labs(
+    title = "ROC curve for diabetes classification",
+    subtitle = sprintf("Held-out test set  |  AUC = %.3f", auc_value),
+    x = "False positive rate",
+    y = "True positive rate (recall)",
+    caption = sprintf("Orange dot: cutoff of %.2f. Dashed line: chance ranking.", cutoff)
+  ) +
+  theme_minimal(base_size = 12) +
+  theme(panel.grid.minor = element_blank())
+
+ggsave("ROC_curve.png", plot = p13,
+       path = plot_dir, width = 8, height = 7,
+       dpi = 300, bg = "white")
+
+print(p13)
+```
+
+## Compare upsampling with ordinary logistic regression
+
+```{r}
+# Use the same predictors for both models
+diabetes_formula <- formula(model_assoc)
+
+# Calculate metrics with Diabetes as the positive class
+score_predictions <- function(actual, scores, threshold = 0.50) {
+  predicted <- factor(
+    ifelse(scores >= threshold, "Diabetes", "NoDiabetes"),
+    levels = c("NoDiabetes", "Diabetes")
+  )
+
+  cm <- caret::confusionMatrix(predicted, actual, positive = "Diabetes")
+
+  pr_curve <- PRROC::pr.curve(
+    scores.class0 = scores[actual == "Diabetes"],
+    scores.class1 = scores[actual == "NoDiabetes"],
+    curve = FALSE
+  )
+
+  tibble::tibble(
+    Recall = unname(cm$byClass["Recall"]),
+    Precision = unname(cm$byClass["Precision"]),
+    F1 = unname(cm$byClass["F1"]),
+    BalancedAccuracy = unname(cm$byClass["Balanced Accuracy"]),
+    PRAUC = pr_curve$auc.integral
+  )
+}
+
+set.seed(123)
+folds <- caret::createFolds(train$Diabetes_012, k = 5)
+
+cv_results <- dplyr::bind_rows(lapply(seq_along(folds), function(i) {
+  validation_rows <- folds[[i]]
+  fold_train <- train[-validation_rows, ]
+  fold_valid <- train[validation_rows, ]
+
+  fold_bal <- caret::upSample(
+    x = dplyr::select(fold_train, -Diabetes_012),
+    y = fold_train$Diabetes_012,
+    yname = "Diabetes_012"
+  )
+
+  fit_original <- glm(diabetes_formula, data = fold_train, family = binomial())
+  fit_upsampled <- glm(diabetes_formula, data = fold_bal, family = binomial())
+
+  dplyr::bind_rows(
+    "Original training data" = score_predictions(
+      fold_valid$Diabetes_012,
+      predict(fit_original, newdata = fold_valid, type = "response")
+    ),
+    "Upsampled training data" = score_predictions(
+      fold_valid$Diabetes_012,
+      predict(fit_upsampled, newdata = fold_valid, type = "response")
+    ),
+    .id = "Model"
+  ) %>%
+    mutate(Fold = i)
+}))
+
+cv_summary <- cv_results %>%
+  group_by(Model) %>%
+  summarise(
+    across(c(Recall, Precision, F1, BalancedAccuracy, PRAUC), mean),
+    .groups = "drop"
+  )
+
+cv_summary %>%
+  mutate(across(where(is.numeric), ~ round(.x, 3)))
+```
+
+
+## Compare both models on the held-out test set
+
+```{r}
+test_results <- dplyr::bind_rows(
+  "Original training data" = score_predictions(
+    test$Diabetes_012,
+    predict(model_assoc, newdata = test, type = "response")
+  ),
+  "Upsampled training data" = score_predictions(
+    test$Diabetes_012,
+    predict(model_bin, newdata = test, type = "response")
+  ),
+  .id = "Model"
+)
+
+test_results %>%
+  mutate(across(where(is.numeric), ~ round(.x, 3)))
+```
+
+```{r}
+# Unweighted prevalence by activity status
+prevalence_table <- model_df %>%
+  filter(PhysActivity %in% c(0, 1)) %>%
+  group_by(PhysActivity) %>%
+  summarise(
+    Respondents = n(),
+    DiabetesCases = sum(Diabetes_012 == "Diabetes"),
+    PrevalencePct = 100 * DiabetesCases / Respondents,
+    .groups = "drop"
+  ) %>%
+  mutate(Activity = if_else(PhysActivity == 1, "Active", "Inactive"))
+
+prevalence_table %>%
+  select(Activity, Respondents, DiabetesCases, PrevalencePct) %>%
+  mutate(PrevalencePct = round(PrevalencePct, 2))
+
+prevalence_difference <- with(
+  prevalence_table,
+  PrevalencePct[PhysActivity == 0] - PrevalencePct[PhysActivity == 1]
+)
+
+round(prevalence_difference, 2)  # Inactive minus active, in percentage points
+
+# Fit the crude model on the same rows used by the adjusted model
+model_crude <- glm(
+  Diabetes_012 ~ PhysActivity,
+  data = model.frame(model_assoc),
+  family = binomial()
+)
+
+model_age_factor <- update(model_assoc, . ~ . - Age + factor(Age))
+
+activity_or <- function(model) {
+  estimate <- unname(coef(model)["PhysActivity"])
+  interval <- confint.default(model, parm = "PhysActivity")
+
+  tibble::tibble(
+    OR = exp(estimate),
+    Lower95 = exp(interval[1, 1]),
+    Upper95 = exp(interval[1, 2])
+  )
+}
+
+activity_results <- dplyr::bind_rows(
+  "Crude" = activity_or(model_crude),
+  "Adjusted" = activity_or(model_assoc),
+  "Adjusted with age as a factor" = activity_or(model_age_factor),
+  .id = "Model"
+)
+
+activity_results %>%
+  mutate(across(where(is.numeric), ~ round(.x, 3)))
+```
+## Export reproducible results
+
+The following files are generated locally and kept separate from the published result tables.
+
+```{r export-results}
+output_dir <- file.path("results", "generated")
+dir.create(output_dir, recursive = TRUE, showWarnings = FALSE)
+write.csv(prevalence_table, file.path(output_dir, "prevalence.csv"), row.names = FALSE)
+write.csv(activity_results, file.path(output_dir, "activity_odds_ratios.csv"), row.names = FALSE)
+write.csv(cv_results, file.path(output_dir, "cross_validation_folds.csv"), row.names = FALSE)
+write.csv(cv_summary, file.path(output_dir, "cross_validation_summary.csv"), row.names = FALSE)
+write.csv(test_results, file.path(output_dir, "test_metrics.csv"), row.names = FALSE)
+write.csv(data.frame(Training = "Upsampled", ROC_AUC = auc_value),
+          file.path(output_dir, "test_roc_auc.csv"), row.names = FALSE)
+writeLines(capture.output(sessionInfo()), file.path(output_dir, "session_info.txt"))
+```

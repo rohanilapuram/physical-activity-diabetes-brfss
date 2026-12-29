@@ -1,0 +1,4 @@
+Model,OR,Lower95,Upper95
+Crude,0.482,0.468,0.496
+Adjusted,0.961,0.930,0.994
+Adjusted with categorical age,0.955,0.923,0.988

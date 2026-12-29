@@ -1,0 +1,276 @@
+---
+title: "Physical Activity and Diabetes in BRFSS 2015"
+subtitle: "Diabetes prevalence, adjusted associations, and prediction using logistic regression"
+author: "Rohan Ilapuram"
+output:
+  powerpoint_presentation:
+    slide_level: 2
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = FALSE, warning = FALSE, message = FALSE)
+library(ggplot2)
+```
+
+## Research Questions
+
+**Association**
+
+- How does self-reported diabetes prevalence differ between physically active and inactive respondents?
+- How does the association change after adjusting for demographic, behavioral, and health variables?
+
+**Prediction**
+
+- How does upsampling affect the logistic regression model’s recall and precision?
+
+
+## Study Population
+
+The BRFSS 2015 analytic sample included **249,049 respondents** after
+excluding those with prediabetes.
+
+| Diabetes status | Respondents | Percent |
+|:----------------|------------:|--------:|
+| No diabetes     |     213,703 |  85.81% |
+| Diabetes        |      35,346 |  14.19% |
+| **Total**       | **249,049** | **100.00%** |
+
+*Percentages are unweighted.*
+
+## Variables in the Analysis
+
+- **Outcome:** Self-reported diabetes (yes or no)
+- **Main predictor:** Physical activity status (active or inactive)
+
+**Adjustment variables**
+
+| Group | Variables |
+|:------|:----------|
+| Demographic and socioeconomic | Age, education, household income |
+| Health behavior | Smoking history |
+| Health status | BMI, high blood pressure, high cholesterol, general health, days of poor physical health, days of poor mental health, and difficulty walking |
+
+## Diabetes Prevalence by Physical Activity
+
+Diabetes prevalence was **9.86 percentage points higher** among inactive respondents.
+
+```{r prevalence-slide, echo=FALSE, fig.width=7, fig.height=3.4}
+prevalence_plot <- data.frame(
+  Activity = factor(c("Inactive", "Active"), levels = c("Inactive", "Active")),
+  Cases = c(13059, 22287),
+  Respondents = c(60271, 188778)
+)
+
+prevalence_plot$Prevalence <- prevalence_plot$Cases / prevalence_plot$Respondents
+
+ggplot(prevalence_plot, aes(Activity, Prevalence, fill = Activity)) +
+  geom_col(width = 0.55, show.legend = FALSE) +
+  geom_text(
+    aes(label = scales::percent(Prevalence, accuracy = 0.01)),
+    vjust = -0.5,
+    size = 5,
+    fontface = "bold"
+  ) +
+  scale_fill_manual(values = c(Inactive = "#8E5C8A", Active = "#2A7886")) +
+  scale_y_continuous(
+    labels = scales::label_percent(),
+    breaks = seq(0, 0.25, 0.05),
+    limits = c(0, 0.26),
+    expand = expansion(mult = c(0, 0))
+  ) +
+  labs(x = NULL, y = "Respondents reporting diabetes") +
+  theme_minimal(base_size = 14) +
+  theme(panel.grid.major.x = element_blank(),
+        panel.grid.minor = element_blank())
+```
+
+*Unweighted sample estimates. Respondents with prediabetes were excluded.*
+
+
+## Diabetes Prevalence by Age and Physical Activity
+
+The inactive group had higher observed diabetes prevalence across age categories.
+
+```{r prevalence-by-age-slide, echo=FALSE, fig.width=7, fig.height=3.6}
+age_data <- read.csv(file.path("data", "diabetes_health_indicators_dataset.csv"), fileEncoding = "UTF-8-BOM") |>
+  dplyr::filter(Diabetes_012 %in% c(0, 2), PhysActivity %in% c(0, 1)) |>
+  dplyr::mutate(
+    Activity = factor(PhysActivity, levels = c(0, 1),
+                      labels = c("Inactive", "Active"))
+  ) |>
+  dplyr::group_by(Age, Activity) |>
+  dplyr::summarise(
+    Prevalence = mean(Diabetes_012 == 2),
+    .groups = "drop"
+  )
+
+ggplot(age_data, aes(Age, Prevalence, color = Activity)) +
+  geom_line(linewidth = 1) +
+  geom_point(size = 2.5) +
+  scale_color_manual(values = c(Inactive = "#8E5C8A", Active = "#2A7886")) +
+  scale_x_continuous(breaks = 1:13) +
+  scale_y_continuous(labels = scales::label_percent()) +
+  labs(
+    x = "BRFSS age category (1 = youngest, 13 = oldest)",
+    y = "Respondents reporting diabetes",
+    color = NULL
+  ) +
+  theme_minimal(base_size = 13) +
+  theme(legend.position = "bottom", panel.grid.minor = element_blank())
+```
+
+*Unweighted sample estimates. Respondents with prediabetes were excluded.*
+
+## Modeling the Association
+
+- **Crude model:** Physical activity was the only predictor.
+- **Adjusted model:** Added age, BMI, smoking, socioeconomic variables, and other health indicators.
+- Both models used the original training observations and reported odds ratios with 95% confidence intervals.
+
+```{r bmi-slide, echo=FALSE, fig.width=7, fig.height=2.8}
+bmi_data <- read.csv(file.path("data", "diabetes_health_indicators_dataset.csv"), fileEncoding = "UTF-8-BOM") |>
+  dplyr::filter(Diabetes_012 %in% c(0, 2)) |>
+  dplyr::mutate(
+    DiabetesStatus = factor(
+      Diabetes_012, levels = c(0, 2),
+      labels = c("No diabetes", "Diabetes")
+    )
+  )
+
+ggplot(bmi_data, aes(DiabetesStatus, BMI, fill = DiabetesStatus)) +
+  geom_boxplot(width = 0.5, outlier.alpha = 0.15, show.legend = FALSE) +
+  scale_fill_manual(values = c("No diabetes" = "#5267A8", "Diabetes" = "#2A7886")) +
+  labs(title = "BMI by diabetes status", x = NULL, y = "BMI (kg/m²)") +
+  theme_minimal(base_size = 13)
+```
+
+
+## The Association Was Weaker After Adjustment
+
+The odds ratio for active versus inactive respondents moved from
+**0.482** before adjustment to **0.961** after adjustment.
+
+```{r activity-odds-ratio-slide, echo=FALSE, fig.width=7, fig.height=3}
+odds_plot <- data.frame(
+  Model = factor(c("Crude", "Adjusted"), levels = c("Adjusted", "Crude")),
+  OR = c(0.482, 0.961),
+  Lower = c(0.468, 0.930),
+  Upper = c(0.496, 0.994)
+)
+
+ggplot(odds_plot, aes(y = Model)) +
+  geom_vline(xintercept = 1, linetype = "dashed", color = "gray55") +
+  geom_segment(
+    aes(x = Lower, xend = Upper, yend = Model),
+    linewidth = 1.2, color = "#2A7886"
+  ) +
+  geom_point(aes(x = OR), size = 4, color = "#2A7886") +
+  scale_x_log10(breaks = c(0.5, 0.6, 0.8, 1.0)) +
+  labs(x = "Odds ratio for diabetes with 95% confidence interval", y = NULL) +
+  theme_minimal(base_size = 13) +
+  theme(panel.grid.major.y = element_blank(),
+        panel.grid.minor = element_blank())
+```
+
+*Adjusted OR = 0.961 (95% CI: 0.930–0.994).*
+
+
+
+## Sensitivity Analysis and Model Diagnostics
+
+Treating age as a categorical variable gave a similar estimate for physical activity.
+
+| How age was modeled | Adjusted odds ratio | 95% CI |
+|:--------------------|--------------------:|:-------|
+| Numeric age category code | 0.961 | 0.930–0.994 |
+| Separate age categories | 0.955 | 0.923–0.988 |
+
+**Multicollinearity check:** VIFs ranged from **1.03 to 1.72**.
+The VIF for physical activity was **1.12**.
+
+
+## Prediction and Class Imbalance
+
+- **Stratified 70/30 split:** 174,336 training and 74,713 test respondents.
+- Diabetes accounted for **14.19%** of both sets before upsampling.
+
+```{r class-balance-slide, echo=FALSE, fig.width=7, fig.height=3.2}
+class_balance <- data.frame(
+  TrainingData = factor(
+    rep(c("Original", "Upsampled"), each = 2),
+    levels = c("Original", "Upsampled")
+  ),
+  Status = rep(c("No diabetes", "Diabetes"), times = 2),
+  Count = c(149593, 24743, 149593, 149593)
+) |>
+  dplyr::group_by(TrainingData) |>
+  dplyr::mutate(Share = Count / sum(Count)) |>
+  dplyr::ungroup()
+
+ggplot(class_balance, aes(TrainingData, Share, fill = Status)) +
+  geom_col(width = 0.55) +
+  geom_text(
+    aes(label = scales::percent(Share, accuracy = 0.1)),
+    position = position_stack(vjust = 0.5),
+    size = 4.5
+  ) +
+  scale_fill_manual(
+    values = c("No diabetes" = "#B9DDE2", "Diabetes" = "#D8B6D4")
+  ) +
+  scale_y_continuous(
+    labels = scales::label_percent(),
+    expand = expansion(mult = c(0, 0.03))
+  ) +
+  labs(x = NULL, y = "Share of training rows", fill = NULL) +
+  theme_minimal(base_size = 13) +
+  theme(legend.position = "bottom", panel.grid.minor = element_blank())
+```
+
+
+
+## Five-Fold Cross-Validation
+
+- Both logistic regression models used the same five stratified folds.
+- Upsampling was applied only to the training portion of each fold.
+  Validation folds kept their original class proportions.
+
+| Training approach | Recall | Precision | F1 | PR AUC |
+|:------------------|-------:|----------:|---:|-------:|
+| Original          | 16.2%  | 54.7%     | 0.250 | 0.411 |
+| Upsampled         | 76.5%  | 31.7%     | 0.448 | 0.409 |
+
+*Recall, precision, and F1 use a 0.50 cutoff. PR AUC summarizes performance across cutoffs.*
+
+## Held-Out Test Performance
+
+| Training approach | Recall | Precision | F1 | PR AUC |
+|:------------------|-------:|----------:|---:|-------:|
+| Original          | 15.9%  | 53.7%     | 0.246 | 0.409 |
+| Upsampled         | 76.5%  | 31.6%     | 0.447 | 0.407 |
+
+**At the 0.50 cutoff, upsampling caught more diabetes cases, with lower precision.**
+
+*Held-out test set: 74,713 respondents. Original class proportions retained.*
+
+## Study Limitations
+
+- **Unweighted estimates:** The prevalence percentages describe the analytic sample.
+- **Self-reported measures:** Respondents reported their physical activity and diabetes status.
+- **Cross-sectional design:** The survey cannot establish whether activity patterns preceded diabetes diagnosis.
+- **Classification cutoff:** The reported recall and precision depend on the 0.50 cutoff.
+
+## Conclusion and Next Step
+
+**Association.** Diabetes prevalence was 9.86 percentage points higher
+among inactive respondents. After adjustment, the association was much
+smaller (OR 0.961, 95% CI 0.930–0.994).
+
+**Prediction.** At the 0.50 cutoff, upsampling increased test recall
+from 15.9% to 76.5% and reduced precision from 53.7% to 31.6%.
+Test PR AUC was nearly unchanged.
+
+**Next step.** Use cross-validation to select a cutoff for each model
+at the same target recall, then compare their precision on the test set.
+
+*Data: BRFSS 2015 Diabetes Health Indicators. Analysis adapted from
+Jack Griffin’s Diabetes Risk Classification R project.*

@@ -1,0 +1,22 @@
+# RStudio and local R state
+.Rhistory
+.RData
+.Ruserdata
+.Rproj.user/
+.Renviron
+.env
+.env.*
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Raw datasets, local caches and generated output
+data/*
+!data/README.md
+*.XPT
+*.xpt
+figures/generated/
+results/generated/
+reports/generated/
+*_cache/
+*_files/
